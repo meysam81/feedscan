@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.0.5](https://github.com/meysam81/feedscan/compare/v0.0.4...v0.0.5) (2026-12-09)
+
+
+### Features
+
+* **posts:** cache the live list for a day ([#22](https://github.com/meysam81/feedscan/issues/22)) ([a7578e5](https://github.com/meysam81/feedscan/commit/a7578e5aae128dc06b112c93d9e03baf2e0ea7db))
+* **posts:** fetch feeds live by default, --cached for saved posts ([#20](https://github.com/meysam81/feedscan/issues/20)) ([b0cbe4b](https://github.com/meysam81/feedscan/commit/b0cbe4b8f5e94058aef925f474b85a45f5edd051))
+
+
+### Build & Dependencies
+
+* **deps:** update actions/setup-go action to v7.1.0 ([#24](https://github.com/meysam81/feedscan/issues/24)) ([320a325](https://github.com/meysam81/feedscan/commit/320a3250af2af2ae308840cefed90ff6477b8b1f))
+* **deps:** update non-major dependencies ([#25](https://github.com/meysam81/feedscan/issues/25)) ([f48d84f](https://github.com/meysam81/feedscan/commit/f48d84fde71d7c54314f07645a3ed6ba154551bb))
+* **deps:** update pre-commit hook reteps/dockerfmt to v1 ([#23](https://github.com/meysam81/feedscan/issues/23)) ([c2fe1c3](https://github.com/meysam81/feedscan/commit/c2fe1c3e89eedab9ef6dbf014030d3aff0e9cdf4))
+* **deps:** update pre-commit hooks ([#19](https://github.com/meysam81/feedscan/issues/19)) ([30317fe](https://github.com/meysam81/feedscan/commit/30317feb341573b82bc7b9a154e8e9b17c4cd9f7))
+* **release:** every platform, SBOMs, signed checksums, provenance and a nix package ([#28](https://github.com/meysam81/feedscan/issues/28)) ([975d38d](https://github.com/meysam81/feedscan/commit/975d38dea2b8af4cbc951c4be9df42850f7b04e9))
+
+
+### Documentation
+
+* add a security policy ([#27](https://github.com/meysam81/feedscan/issues/27)) ([160c222](https://github.com/meysam81/feedscan/commit/160c22258fa100fc38bf7a8ad91be8d8079c8a28))
+* **readme:** lead with the reason to use it, fix install and flag tables ([#26](https://github.com/meysam81/feedscan/issues/26)) ([9b2d70f](https://github.com/meysam81/feedscan/commit/9b2d70f21b704ac8f84641c0b698713b4c6c90e8))
+
 ## [0.0.4](https://github.com/meysam81/feedscan/compare/v0.0.3...v0.0.4) (2026-11-22)
 
 
