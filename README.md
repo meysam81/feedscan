@@ -178,6 +178,10 @@ feedscan cursor --checkpoint 512kb.club.checkpoint.json stats         # totals a
 `unmark` take an advisory lock on `<checkpoint>.lock`, so two terminals cannot overwrite each
 other.
 
+## Security
+
+Please report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes.
+
 ## License
 
 [Apache-2.0](LICENSE).
