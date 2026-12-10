@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"feedscan/internal/checkpoint"
+	"feedscan/internal/hn"
 )
 
 // futureSlack is how far ahead of now a post may be dated before it's treated
@@ -104,33 +105,80 @@ const (
 	postURLWidth   = 40
 )
 
+// PostRow is one line of the posts listing: a post, and what the listing was
+// asked to add about it. With nothing added it is written exactly as the post.
+type PostRow struct {
+	checkpoint.Post
+	// HN is what Hacker News holds about the post; nil when that is not known
+	// (not asked, or the lookup gave no answer).
+	HN *hn.Story `json:"hn,omitempty"`
+	// HNSubmit is the page that submits the post to Hacker News.
+	HNSubmit string `json:"hn_submit_url,omitempty"`
+}
+
+// PostExtras names the optional table columns. JSON needs no such switch: a
+// row's empty fields are left out.
+type PostExtras struct {
+	HN     bool // whether each post was submitted to Hacker News before
+	Submit bool // each post's Hacker News submit link
+}
+
+// hnWidth fits "12345pts 1234c x12".
+const hnWidth = 18
+
 // ponytail: widths count runes, so double-width (CJK) titles misalign their
 // row; switch to a display-width library if that ever matters.
-var postColumns = []Column[checkpoint.Post]{
-	{Name: "TITLE", Width: postTitleWidth, Get: func(p checkpoint.Post) string {
+var postColumns = []Column[PostRow]{
+	{Name: "TITLE", Width: postTitleWidth, Get: func(p PostRow) string {
 		if p.Title == "" {
 			return "(untitled)"
 		}
 		return Truncate(p.Title, postTitleWidth)
 	}},
-	{Name: "URL", Width: postURLWidth, Get: func(p checkpoint.Post) string {
+	{Name: "URL", Width: postURLWidth, Get: func(p PostRow) string {
 		u := strings.TrimPrefix(strings.TrimPrefix(p.URL, "https://"), "http://")
 		return Truncate(u, postURLWidth)
 	}},
-	{Name: "DATE", Width: len(time.DateOnly), Get: func(p checkpoint.Post) string { return p.Date.UTC().Format(time.DateOnly) }},
+	{Name: "DATE", Width: len(time.DateOnly), Get: func(p PostRow) string { return p.Date.UTC().Format(time.DateOnly) }},
 }
 
-// WritePosts writes posts in the chosen format. The table shortens titles and
-// URLs to fit; JSON carries them in full.
-func WritePosts(w io.Writer, format string, posts []checkpoint.Post) error {
+// hnCell renders a post's Hacker News standing: "-" for never submitted, "?"
+// for not known, else the best story's points and comments and how many times
+// the link was submitted.
+func hnCell(p PostRow) string {
+	switch {
+	case p.HN == nil:
+		return "?"
+	case p.HN.Submissions == 0:
+		return "-"
+	default:
+		return fmt.Sprintf("%dpts %dc x%d", p.HN.Points, p.HN.Comments, p.HN.Submissions)
+	}
+}
+
+// WritePosts writes the listing in the chosen format. The table shortens
+// titles and URLs to fit and shows the extras asked for, the submit link in
+// full; JSON carries everything in full.
+func WritePosts(w io.Writer, format string, rows []PostRow, extras PostExtras) error {
 	switch strings.ToLower(format) {
 	case "table":
-		return WriteTable(w, postColumns, posts)
-	case "json", "":
-		if posts == nil {
-			posts = []checkpoint.Post{} // "[]", not "null"
+		cols := postColumns[:len(postColumns):len(postColumns)] // appending must copy
+		if extras.HN {
+			width := hnWidth
+			if !extras.Submit {
+				width = 0 // last column: no padding, so no trailing spaces
+			}
+			cols = append(cols, Column[PostRow]{Name: "HN", Width: width, Get: hnCell})
 		}
-		return WriteJSON(w, posts)
+		if extras.Submit {
+			cols = append(cols, Column[PostRow]{Name: "SUBMIT", Get: func(p PostRow) string { return p.HNSubmit }})
+		}
+		return WriteTable(w, cols, rows)
+	case "json", "":
+		if rows == nil {
+			rows = []PostRow{} // "[]", not "null"
+		}
+		return WriteJSON(w, rows)
 	default:
 		return fmt.Errorf("unknown format: %s", format)
 	}

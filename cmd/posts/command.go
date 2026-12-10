@@ -7,6 +7,10 @@
 // --max-age: what they held is remembered in a cache file, and a feed whose
 // copy is recent enough is not requested again. --refresh fetches everything
 // now; --cached never touches the network. Checkpoint files are only read.
+//
+// Two additions are off unless asked for: --hn shows whether each listed post
+// was submitted to Hacker News before, and --hn-submit adds the link that
+// submits it.
 package posts
 
 import (
@@ -25,6 +29,7 @@ import (
 
 	"feedscan/cmd/cliflags"
 	"feedscan/internal/checkpoint"
+	"feedscan/internal/hn"
 	"feedscan/internal/postcache"
 	"feedscan/internal/report"
 	"feedscan/internal/scanner"
@@ -57,6 +62,9 @@ func Command() *cli.Command {
 		cacheFile   string
 		concurrency int
 		timeout     time.Duration
+		hnCheck     bool
+		hnSubmit    bool
+		hnMax       int
 	)
 	formatFlag := cliflags.FormatFlag(&format, "table")
 	formatFlag.Local = true
@@ -143,10 +151,32 @@ func Command() *cli.Command {
 			},
 			&cli.DurationFlag{
 				Name:        "timeout",
-				Usage:       "per-feed HTTP timeout",
+				Usage:       "per-request HTTP timeout",
 				Value:       scanner.DefaultTimeout,
 				Sources:     cli.EnvVars("FEEDSCAN_TIMEOUT"),
 				Destination: &timeout,
+				Local:       true,
+			},
+			&cli.BoolFlag{
+				Name:        "hn",
+				Usage:       "show whether each listed post was submitted to Hacker News before (one lookup per post, remembered like a feed)",
+				Sources:     cli.EnvVars("FEEDSCAN_HN"),
+				Destination: &hnCheck,
+				Local:       true,
+			},
+			&cli.IntFlag{
+				Name:        "hn-max",
+				Usage:       "max Hacker News lookups per run; the search API allows 10000 an hour (0 = no cap)",
+				Value:       200,
+				Sources:     cli.EnvVars("FEEDSCAN_HN_MAX"),
+				Destination: &hnMax,
+				Local:       true,
+			},
+			&cli.BoolFlag{
+				Name:        "hn-submit",
+				Usage:       "add each post's Hacker News submit link, with URL and title filled in (no lookup)",
+				Sources:     cli.EnvVars("FEEDSCAN_HN_SUBMIT"),
+				Destination: &hnSubmit,
 				Local:       true,
 			},
 			formatFlag,
@@ -155,8 +185,8 @@ func Command() *cli.Command {
 			if cmd.Args().Present() {
 				return fmt.Errorf("unknown command %q (see --help)", cmd.Args().First())
 			}
-			if limit < 0 || days < 0 || perSite < 0 {
-				return errors.New("--limit, --days and --per-site must be >= 0")
+			if limit < 0 || days < 0 || perSite < 0 || hnMax < 0 {
+				return errors.New("--limit, --days, --per-site and --hn-max must be >= 0")
 			}
 			if cached && refresh {
 				return errors.New("--cached and --refresh contradict each other; pick one")
@@ -214,9 +244,7 @@ func Command() *cli.Command {
 			if !cached {
 				for _, u := range feedURLs {
 					f, known := cache.Feeds[u]
-					// A fetch time in the future (a clock set back since) says
-					// nothing about the copy's age: fetch.
-					if refresh || !known || f.FetchedAt.After(now) || now.Sub(f.FetchedAt) >= maxAge {
+					if !known || stale(f.FetchedAt, now, maxAge, refresh) {
 						due = append(due, scanner.FeedRequest{URL: u, ETag: f.ETag, LastModified: f.LastModified})
 					}
 				}
@@ -299,10 +327,34 @@ func Command() *cli.Command {
 				fmt.Fprintf(stderr, "posts as of %s ago; --refresh to fetch now\n", age(now.Sub(oldest)))
 			}
 
+			// The additions apply to the posts listed, never to those cut above.
 			selected := report.SelectPosts(all, now, days, limit)
-			return report.WritePosts(cmd.Root().Writer, format, selected)
+			rows := make([]report.PostRow, len(selected))
+			for i, p := range selected {
+				rows[i].Post = p
+				if hnSubmit {
+					rows[i].HNSubmit = hn.SubmitURL(p.URL, p.Title)
+				}
+			}
+			if hnCheck {
+				err := checkHN(ctx, stderr, cache, rows, now, hnOptions{
+					cached: cached, refresh: refresh, maxAge: maxAge, max: hnMax,
+					concurrency: concurrency, timeout: timeout, cacheFile: cacheFile,
+				})
+				if err != nil {
+					return err
+				}
+			}
+			return report.WritePosts(cmd.Root().Writer, format, rows, report.PostExtras{HN: hnCheck, Submit: hnSubmit})
 		},
 	}
+}
+
+// stale reports whether what was learned at is due to be asked for again: it
+// is older than maxAge, or the run refreshes everything. A time in the future
+// (a clock set back since) says nothing about age, so it is due too.
+func stale(at, now time.Time, maxAge time.Duration, refresh bool) bool {
+	return refresh || at.After(now) || now.Sub(at) >= maxAge
 }
 
 // fetchLive fetches the feeds that are due, reporting progress on stderr.
@@ -316,7 +368,7 @@ func fetchLive(ctx context.Context, stderr io.Writer, due []scanner.FeedRequest,
 		HostDelay:    scanner.DefaultHostDelay,
 		MaxPosts:     math.MaxInt, // --per-site and --limit cap the list, not the cache
 	}
-	tick, done := progress(stderr, len(due), isTerminal(stderr))
+	tick, done := progress(stderr, "fetching", "feeds", len(due), isTerminal(stderr))
 	results := scanner.FetchFeeds(ctx, newHTTPClient(cfg), cfg, due, tick)
 	done()
 	if err := ctx.Err(); err != nil {
@@ -325,24 +377,25 @@ func fetchLive(ctx context.Context, stderr io.Writer, due []scanner.FeedRequest,
 	return results, nil
 }
 
-// progress reports a fetch of total feeds on w. On a terminal it is a counter
-// that tick advances in place and done ends; anywhere else (a pipe, a log) it
-// is one line up front, so nothing is rewritten in a file.
-func progress(w io.Writer, total int, terminal bool) (tick, done func()) {
+// progress reports work on total things on w, worded by verb and noun
+// ("fetching", "feeds"). On a terminal it is a counter that tick advances in
+// place and done ends; anywhere else (a pipe, a log) it is one line up front,
+// so nothing is rewritten in a file.
+func progress(w io.Writer, verb, noun string, total int, terminal bool) (tick, done func()) {
 	if !terminal {
-		fmt.Fprintf(w, "fetching %d feeds...\n", total)
+		fmt.Fprintf(w, "%s %d %s...\n", verb, total, noun)
 		return nil, func() {}
 	}
 	var (
-		mu sync.Mutex // tick is called from the fetching goroutines
+		mu sync.Mutex // tick is called from the working goroutines
 		n  int
 	)
-	fmt.Fprintf(w, "fetching feeds 0/%d", total)
+	fmt.Fprintf(w, "%s %s 0/%d", verb, noun, total)
 	tick = func() {
 		mu.Lock()
 		defer mu.Unlock()
 		n++
-		fmt.Fprintf(w, "\rfetching feeds %d/%d", n, total)
+		fmt.Fprintf(w, "\r%s %s %d/%d", verb, noun, n, total)
 	}
 	return tick, func() { fmt.Fprintln(w) }
 }

@@ -2,7 +2,9 @@
 // from a page. The "scan" subcommand fetches a URL, extracts external HTTPS
 // links, probes each for an RSS/Atom feed, and remembers the feeds; the
 // default "posts" subcommand lists the feeds' posts newest first, fetching each
-// feed at most once a day (--refresh fetches now, --cached never does). A
+// feed at most once a day (--refresh fetches now, --cached never does). On
+// request it also says whether each post was submitted to Hacker News before
+// (--hn) and gives the link that submits it (--hn-submit). A
 // per-checkpoint reading cursor (mark, unmark, unread, history, stats) lives
 // under the "cursor" subcommand.
 //
