@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.0.6](https://github.com/meysam81/feedscan/compare/v0.0.5...v0.0.6) (2026-12-10)
+
+
+### Features
+
+* **posts:** check posts against Hacker News and add a submit link ([#29](https://github.com/meysam81/feedscan/issues/29)) ([aefcf8a](https://github.com/meysam81/feedscan/commit/aefcf8a397a3f4aa2d8d8354775a517906b7799f))
+
+
+### Chores
+
+* **ci:** move DAG to release ([2e9043c](https://github.com/meysam81/feedscan/commit/2e9043c7c89aa35945e8127517097bc28889d9f5))
+* **ci:** remove dependency from release-please job ([d078692](https://github.com/meysam81/feedscan/commit/d078692fd149107b14ceb03ce51656b5b5ca079f))
+* prepare release 0.0.6 ([1859a58](https://github.com/meysam81/feedscan/commit/1859a5883bc8a1fbb0a8162d0662e9ede1845465))
+
 ## [0.0.5](https://github.com/meysam81/feedscan/compare/v0.0.4...v0.0.5) (2026-12-09)
 
 
