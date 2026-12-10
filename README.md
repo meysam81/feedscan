@@ -54,10 +54,9 @@ Each [release](https://github.com/meysam81/feedscan/releases/latest) has archive
 macOS on `amd64` and `arm64`, Windows on `amd64` only, and a `checksums.txt` (SHA-256) to check
 them with `sha256sum -c checksums.txt`. Releases are not signed.
 
-This page describes the `main` branch. The release after v0.0.4 adds fetching feeds when you list
-(`--refresh`, `--cached`, `--max-age`, `--per-site`, `--cache-file`, `--concurrency` and
-`--timeout` on `feedscan`); v0.0.4 lists the posts saved by the last scan instead. To get
-everything below now: `go install github.com/meysam81/feedscan@main`.
+This page describes the `main` branch. The release after v0.0.5 adds the Hacker News flags
+(`--hn`, `--hn-max` and `--hn-submit` on `feedscan`). To get everything below now:
+`go install github.com/meysam81/feedscan@main`.
 
 ## Quick start
 
@@ -102,7 +101,10 @@ for a day:
 | `--cached`      | `FEEDSCAN_CACHED`      | `false`        | Never fetch, list what is remembered.                                        |
 | `--cache-file`  | `FEEDSCAN_POSTS_CACHE` | user cache dir | Where fetched posts are kept (`feedscan/posts.json`).                        |
 | `--concurrency` | `FEEDSCAN_CONCURRENCY` | `32`           | Feeds fetched at once.                                                       |
-| `--timeout`     | `FEEDSCAN_TIMEOUT`     | `10s`          | Per-feed HTTP timeout.                                                       |
+| `--timeout`     | `FEEDSCAN_TIMEOUT`     | `10s`          | Per-request HTTP timeout.                                                    |
+| `--hn`          | `FEEDSCAN_HN`          | `false`        | Show whether each post was submitted to Hacker News before.                  |
+| `--hn-max`      | `FEEDSCAN_HN_MAX`      | `200`          | Most Hacker News lookups in one run, `0` for no cap.                         |
+| `--hn-submit`   | `FEEDSCAN_HN_SUBMIT`   | `false`        | Add each post's Hacker News submit link, URL and title filled in.            |
 | `--format`      | `FEEDSCAN_FORMAT`      | `table`        | `table` or `json`. The table shortens titles and URLs; `json` does not.      |
 
 ```sh
@@ -114,6 +116,51 @@ feedscan --format json | jq -r '.[0].url'          # the newest post's full URL
 
 The remembered posts live in one file under your user cache directory. Deleting it is safe: the
 next `feedscan` fetches everything again. Listing never changes a checkpoint file.
+
+### Hacker News
+
+Two flags, both off by default, for when you want to share what you found.
+
+```text
+$ feedscan -n 3 --hn        # an illustration, not real sites
+TITLE                                               URL                                       DATE        HN
+----------------------------------------------------------------------------------------------------------
+Why I Left the Big City                             alice.example/big-city/                   2026-12-10  2pts 0c x1
+Notes on a Small Web                                bob.example/small-web                     2026-12-09  -
+Home                                                carol.example/                            2026-12-08  ?
+```
+
+`--hn` asks Hacker News' public search (`hn.algolia.com`) about each listed post, and only about
+those: a post cut by `--limit` or `--exclude` is never looked up. The `HN` column reads:
+
+- `-`: never submitted.
+- `2pts 0c x1`: submitted once; the submission with the most points has 2 points and 0 comments.
+- `?`: not known. The lookup failed, the run reached `--hn-max` before the post's first lookup, or
+  the link is one that too many others start with to tell (a site's front page).
+
+A link counts as the same link with `http` or `https`, with or without `www.`, a trailing slash or
+a `#fragment`. The query string is part of the link, so `?v=1` and `?v=2` are two.
+
+The answers are remembered like the posts are: for `--max-age`, until `--refresh`, and `--cached`
+lists them without asking. The search allows 10,000 requests an hour from one address, so one run
+makes at most `--hn-max` lookups, eight at a time, newest posts first; run again and the posts never
+asked about go first. A lookup that fails never fails the listing.
+
+`--hn-submit` adds a `SUBMIT` column with a link that opens Hacker News' submit form with the
+post's URL and title filled in. It makes no request, and nothing is submitted until you press the
+button there.
+
+```sh
+feedscan --hn --hn-submit -n 10                                   # both columns
+feedscan --hn-submit --format json | jq -r '.[0].hn_submit_url'   # the newest post's submit link
+
+# this week's posts that Hacker News has not seen
+feedscan --hn --days 7 --format json | jq -r '.[] | select(.hn.submissions == 0) | .url'
+```
+
+In JSON a post gains `hn_submit_url` and an `hn` object: `submissions`, plus the `url`, `points`,
+`comments` and `date` of the best submission. A never-submitted post has `"hn": {"submissions": 0}`;
+a post that is not known has no `hn` at all.
 
 ## Scanning
 

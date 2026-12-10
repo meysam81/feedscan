@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 
 	"github.com/mmcdole/gofeed"
 
@@ -50,27 +49,16 @@ type FeedResult struct {
 func FetchFeeds(ctx context.Context, client *http.Client, cfg *Config, reqs []FeedRequest, onDone func()) []FeedResult {
 	hg := newHostGate(cfg.HostDelay)
 	parser := gofeed.NewParser()
-	sem := make(chan struct{}, cfg.Concurrency)
-	results := make([]FeedResult, len(reqs))
-	var wg sync.WaitGroup
-	for i, req := range reqs {
+	return Parallel(cfg.Concurrency, reqs, func(req FeedRequest) FeedResult {
 		if err := ctx.Err(); err != nil {
-			results[i] = FeedResult{URL: req.URL, Err: err}
-			continue
+			return FeedResult{URL: req.URL, Err: err}
 		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			results[i] = fetchFeed(ctx, client, parser, cfg, req, hg) // each goroutine owns its slot
-			if onDone != nil {
-				onDone()
-			}
-		}()
-	}
-	wg.Wait()
-	return results
+		r := fetchFeed(ctx, client, parser, cfg, req, hg)
+		if onDone != nil {
+			onDone()
+		}
+		return r
+	})
 }
 
 // fetchFeed fetches and parses one feed.

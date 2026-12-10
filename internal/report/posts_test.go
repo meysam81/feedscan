@@ -9,6 +9,7 @@ import (
 	json "github.com/goccy/go-json"
 
 	"feedscan/internal/checkpoint"
+	"feedscan/internal/hn"
 )
 
 func TestSelectPosts(t *testing.T) {
@@ -58,6 +59,15 @@ func TestSelectPosts(t *testing.T) {
 	}
 }
 
+// rowsOf lists posts with nothing added to them.
+func rowsOf(posts []checkpoint.Post) []PostRow {
+	rows := make([]PostRow, len(posts))
+	for i, p := range posts {
+		rows[i].Post = p
+	}
+	return rows
+}
+
 func TestWritePostsTable(t *testing.T) {
 	t.Parallel()
 	posts := []checkpoint.Post{
@@ -67,7 +77,7 @@ func TestWritePostsTable(t *testing.T) {
 		{URL: "https://c.example/untitled", Date: time.Date(2026, 1, 1, 1, 0, 0, 0, time.FixedZone("JST", 9*3600))},
 	}
 	var buf bytes.Buffer
-	if err := WritePosts(&buf, "table", posts); err != nil {
+	if err := WritePosts(&buf, "table", rowsOf(posts), PostExtras{}); err != nil {
 		t.Fatalf("WritePosts: %v", err)
 	}
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
@@ -97,7 +107,7 @@ func TestWritePostsJSON(t *testing.T) {
 	posts := []checkpoint.Post{{Title: strings.Repeat("t", 80), URL: long, Date: time.Date(2026, 11, 21, 8, 30, 0, 0, time.UTC)}}
 
 	var buf bytes.Buffer
-	if err := WritePosts(&buf, "json", posts); err != nil {
+	if err := WritePosts(&buf, "json", rowsOf(posts), PostExtras{}); err != nil {
 		t.Fatalf("WritePosts: %v", err)
 	}
 	var got []checkpoint.Post
@@ -109,14 +119,14 @@ func TestWritePostsJSON(t *testing.T) {
 	}
 
 	buf.Reset()
-	if err := WritePosts(&buf, "json", nil); err != nil {
+	if err := WritePosts(&buf, "json", nil, PostExtras{}); err != nil {
 		t.Fatalf("WritePosts: %v", err)
 	}
 	if got := strings.TrimSpace(buf.String()); got != "[]" {
 		t.Errorf("empty list: got %q, want []", got)
 	}
 
-	if err := WritePosts(&buf, "xml", nil); err == nil {
+	if err := WritePosts(&buf, "xml", nil, PostExtras{}); err == nil {
 		t.Error("expected an error for an unknown format")
 	}
 }
@@ -162,5 +172,160 @@ func TestExcludeHosts(t *testing.T) {
 				t.Errorf("got  %s\nwant %s", got, tt.want)
 			}
 		})
+	}
+}
+
+// A listing nothing was added to must be written exactly as its posts always
+// were: the row type may not leak into the output.
+func TestWritePostsWithoutExtrasIsThePlainPosts(t *testing.T) {
+	t.Parallel()
+	posts := []checkpoint.Post{
+		{Title: "One <&> \"quoted\"", URL: "https://a.example/one?x=1&y=2", Date: time.Date(2026, 11, 21, 8, 30, 0, 0, time.UTC)},
+		{URL: "https://b.example/untitled", Date: time.Date(2026, 1, 1, 1, 0, 0, 0, time.FixedZone("JST", 9*3600))},
+	}
+	var want, got bytes.Buffer
+	if err := WriteJSON(&want, posts); err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePosts(&got, "json", rowsOf(posts), PostExtras{}); err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != want.String() {
+		t.Errorf("JSON changed:\ngot  %s\nwant %s", got.String(), want.String())
+	}
+
+	// The table too: as if the columns did not exist.
+	got.Reset()
+	want.Reset()
+	if err := WritePosts(&got, "table", rowsOf(posts), PostExtras{}); err != nil {
+		t.Fatal(err)
+	}
+	plain := []Column[checkpoint.Post]{
+		{Name: "TITLE", Width: 50, Get: func(p checkpoint.Post) string {
+			if p.Title == "" {
+				return "(untitled)"
+			}
+			return p.Title
+		}},
+		{Name: "URL", Width: 40, Get: func(p checkpoint.Post) string { return strings.TrimPrefix(p.URL, "https://") }},
+		{Name: "DATE", Width: 10, Get: func(p checkpoint.Post) string { return p.Date.UTC().Format(time.DateOnly) }},
+	}
+	if err := WriteTable(&want, plain, posts); err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != want.String() {
+		t.Errorf("table changed:\ngot\n%s\nwant\n%s", got.String(), want.String())
+	}
+}
+
+func hnRows() []PostRow {
+	posted := time.Date(2023, 7, 1, 0, 0, 0, 0, time.UTC)
+	at := time.Date(2026, 11, 21, 8, 30, 0, 0, time.UTC)
+	return []PostRow{
+		{Post: checkpoint.Post{Title: "Submitted", URL: "https://a.example/hit", Date: at},
+			HN:       &hn.Story{Submissions: 11, URL: "https://news.ycombinator.com/item?id=36550615", Points: 1008, Comments: 432, Date: &posted},
+			HNSubmit: "https://news.ycombinator.com/submitlink?u=https%3A%2F%2Fa.example%2Fhit&t=Submitted"},
+		{Post: checkpoint.Post{Title: "Never", URL: "https://a.example/new", Date: at},
+			HN:       &hn.Story{},
+			HNSubmit: "https://news.ycombinator.com/submitlink?u=https%3A%2F%2Fa.example%2Fnew&t=Never"},
+		{Post: checkpoint.Post{Title: "Unknown", URL: "https://a.example/unknown", Date: at},
+			HNSubmit: "https://news.ycombinator.com/submitlink?u=https%3A%2F%2Fa.example%2Funknown&t=Unknown" + strings.Repeat("y", 200)},
+	}
+}
+
+func TestWritePostsTableExtras(t *testing.T) {
+	t.Parallel()
+	base := func(title, link string) string {
+		return title + strings.Repeat(" ", 52-len(title)) + link + strings.Repeat(" ", 42-len(link)) + "2026-11-21"
+	}
+	rows := hnRows()
+	for name, tc := range map[string]struct {
+		extras PostExtras
+		header string
+		want   []string
+	}{
+		"hn only": {PostExtras{HN: true}, "TITLE URL DATE HN", []string{
+			base("Submitted", "a.example/hit") + "  1008pts 432c x11",
+			base("Never", "a.example/new") + "  -",
+			base("Unknown", "a.example/unknown") + "  ?",
+		}},
+		"submit only": {PostExtras{Submit: true}, "TITLE URL DATE SUBMIT", []string{
+			base("Submitted", "a.example/hit") + "  " + rows[0].HNSubmit,
+			base("Never", "a.example/new") + "  " + rows[1].HNSubmit,
+			base("Unknown", "a.example/unknown") + "  " + rows[2].HNSubmit, // never shortened
+		}},
+		"both": {PostExtras{HN: true, Submit: true}, "TITLE URL DATE HN SUBMIT", []string{
+			base("Submitted", "a.example/hit") + "  1008pts 432c x11    " + rows[0].HNSubmit,
+			base("Never", "a.example/new") + "  -                   " + rows[1].HNSubmit,
+			base("Unknown", "a.example/unknown") + "  ?                   " + rows[2].HNSubmit,
+		}},
+	} {
+		var buf bytes.Buffer
+		if err := WritePosts(&buf, "table", rows, tc.extras); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+		if got := strings.Join(strings.Fields(lines[0]), " "); got != tc.header {
+			t.Errorf("%s: header %q, want %q", name, got, tc.header)
+		}
+		if got := lines[2:]; len(got) != 3 || got[0] != tc.want[0] || got[1] != tc.want[1] || got[2] != tc.want[2] {
+			t.Errorf("%s:\ngot  %q\nwant %q", name, got, tc.want)
+		}
+	}
+
+	// Asking for one listing's columns must not leave them in the next.
+	var buf bytes.Buffer
+	if err := WritePosts(&buf, "table", rows, PostExtras{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(strings.Fields(strings.SplitN(buf.String(), "\n", 2)[0]), " "); got != "TITLE URL DATE" {
+		t.Errorf("columns leaked into a later listing: %q", got)
+	}
+}
+
+// The largest numbers Hacker News has seen still fit the HN column.
+func TestHNCellFitsItsColumn(t *testing.T) {
+	t.Parallel()
+	cell := hnCell(PostRow{HN: &hn.Story{Submissions: 99, Points: 12345, Comments: 9999}})
+	if cell != "12345pts 9999c x99" || len(cell) > hnWidth {
+		t.Errorf("got %q (%d wide, column is %d)", cell, len(cell), hnWidth)
+	}
+}
+
+// JSON tells three states apart without a column switch: a story, an answer
+// of no submissions, and no answer.
+func TestWritePostsJSONExtras(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	if err := WritePosts(&buf, "json", hnRows(), PostExtras{}); err != nil {
+		t.Fatal(err)
+	}
+	var got []map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil || len(got) != 3 {
+		t.Fatalf("unmarshal: %v\n%s", err, buf.String())
+	}
+	story, ok := got[0]["hn"].(map[string]any)
+	if !ok || story["submissions"] != float64(11) || story["points"] != float64(1008) || story["comments"] != float64(432) ||
+		story["url"] != "https://news.ycombinator.com/item?id=36550615" || story["date"] != "2023-07-01T00:00:00Z" {
+		t.Errorf("submitted: %v", got[0]["hn"])
+	}
+	if never, ok := got[1]["hn"].(map[string]any); !ok || len(never) != 1 || never["submissions"] != float64(0) {
+		t.Errorf("never submitted must be exactly {submissions: 0}, got %v", got[1]["hn"])
+	}
+	if _, present := got[2]["hn"]; present {
+		t.Errorf("unknown must have no hn key, got %v", got[2]["hn"])
+	}
+	for i, row := range got {
+		if link, _ := row["hn_submit_url"].(string); !strings.HasPrefix(link, "https://news.ycombinator.com/submitlink?u=") {
+			t.Errorf("row %d: submit link %q", i, link)
+		}
+		if row["title"] == nil || row["url"] == nil || row["date"] == nil {
+			t.Errorf("row %d lost the post's own fields: %v", i, row)
+		}
+	}
+	// & in a link must arrive as &, whatever the encoder escapes it to.
+	var back []PostRow
+	if err := json.Unmarshal(buf.Bytes(), &back); err != nil || back[0].HNSubmit != hnRows()[0].HNSubmit {
+		t.Errorf("submit link does not round-trip: %v %q", err, back[0].HNSubmit)
 	}
 }

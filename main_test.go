@@ -52,6 +52,26 @@ func TestRootListsPostsAndSubcommandsKeepTheirFlags(t *testing.T) {
 		t.Errorf("want only the newest post, got:\n%s", got)
 	}
 
+	// The Hacker News flags are posts flags like the rest: the bare command
+	// takes them. --cached keeps this off the network.
+	out.Reset()
+	root = newRoot()
+	root.Writer = &out
+	root.ErrWriter = &bytes.Buffer{}
+	if err := root.Run(context.Background(), []string{"feedscan", "--cached", "--cache-file", filepath.Join(t.TempDir(), "posts.json"), "--checkpoint", path, "-n", "1", "--hn", "--hn-submit", "--hn-max", "5"}); err != nil {
+		t.Fatalf("bare feedscan with the Hacker News flags: %v", err)
+	}
+	if got := out.String(); !strings.Contains(got, "HN  ") || !strings.Contains(got, "  ?  ") ||
+		!strings.Contains(got, "https://news.ycombinator.com/submitlink?u=https%3A%2F%2Fa.example%2Fnewer&t=Newer") {
+		t.Errorf("want the HN and SUBMIT columns, got:\n%s", got)
+	}
+	// And they stay the root's own: scan and cursor do not inherit them.
+	for _, sub := range []string{"scan", "cursor"} {
+		if err := newRoot().Run(context.Background(), []string{"feedscan", sub, "--hn"}); err == nil || !strings.Contains(err.Error(), "hn") {
+			t.Errorf("%s must not take --hn, got %v", sub, err)
+		}
+	}
+
 	// scan's own --days/--format must win over the root's: a validation error
 	// from scan (not a flag-parsing one) proves they reached it.
 	err := newRoot().Run(context.Background(), []string{"feedscan", "scan", "--days", "0", "--format", "json", "--checkpoint", path})

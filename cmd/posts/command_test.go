@@ -869,14 +869,14 @@ func TestRejectsContradictoryOrNegativeCacheFlags(t *testing.T) {
 
 func TestProgress(t *testing.T) {
 	var plain bytes.Buffer
-	tick, done := progress(&plain, 3, false)
+	tick, done := progress(&plain, "fetching", "feeds", 3, false)
 	done()
 	if tick != nil || plain.String() != "fetching 3 feeds...\n" {
 		t.Errorf("off a terminal: want one line and no ticker, got tick set=%v %q", tick != nil, plain.String())
 	}
 
 	var term bytes.Buffer
-	tick, done = progress(&term, 2, true)
+	tick, done = progress(&term, "fetching", "feeds", 2, true)
 	tick()
 	tick()
 	done()
