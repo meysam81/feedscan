@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.7](https://github.com/meysam81/feedscan/compare/v0.0.6...v0.0.7) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps-security:** update module golang.org/x/net to v0.64.0 [security] ([#31](https://github.com/meysam81/feedscan/issues/31)) ([bb05e10](https://github.com/meysam81/feedscan/commit/bb05e1048b5aff7b17b44146cafdf42e6265f30f))
+
+
+### CI
+
+* **release:** skip brew and nix when the tap token is missing ([#32](https://github.com/meysam81/feedscan/issues/32)) ([6beeaa5](https://github.com/meysam81/feedscan/commit/6beeaa5f6904dab2f982c6dcbd6b32082b666658))
+
 ## [0.0.6](https://github.com/meysam81/feedscan/compare/v0.0.5...v0.0.6) (2026-12-10)
 
 
