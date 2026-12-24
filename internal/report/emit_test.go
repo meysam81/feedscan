@@ -221,3 +221,24 @@ func TestSummarizeDryRunWithStubResolver(t *testing.T) {
 		t.Errorf("top domains: %+v", s.TopDomains)
 	}
 }
+
+// A URL in the output must be the URL: "&" as "\u0026" is the same JSON, but
+// it is not a link a terminal or a person can open. The escape character stays
+// escaped, so a terminal sequence in a value still cannot reach the terminal.
+func TestWriteJSONPrintsURLsAsTheyAre(t *testing.T) {
+	t.Parallel()
+	type row struct {
+		URL   string `json:"url"`
+		Title string `json:"title"`
+	}
+	var buf bytes.Buffer
+	if err := WriteJSON(&buf, row{URL: "https://a.example/?x=1&y=2", Title: "<b>\x1b[31m"}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	got := buf.String()
+	for _, want := range []string{`  "url": "https://a.example/?x=1&y=2"`, `  "title": "<b>\u001b[31m"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("want %s in:\n%s", want, got)
+		}
+	}
+}

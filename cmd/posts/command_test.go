@@ -897,3 +897,88 @@ func TestAge(t *testing.T) {
 		}
 	}
 }
+
+// Posts stored before links were repaired on the way in stay stored: in a
+// checkpoint for good, in the cache until the feed changes. Both are repaired
+// when listed.
+func TestStoredGluedLinksAreRepairedWhenListed(t *testing.T) {
+	dir := t.TempDir()
+	a, b, cache := filepath.Join(dir, "a.checkpoint.json"), filepath.Join(dir, "b.checkpoint.json"), filepath.Join(dir, "posts.json")
+	at := time.Now().Add(-time.Hour)
+	// alice is cached, under the glued link and the right one; bob is known to the scan only.
+	writeCheckpoint(t, a, "https://alice.example", checkpoint.Post{Title: "scan copy", URL: "https://alice.example/old", Date: at})
+	writeCheckpoint(t, b, "https://bob.example", checkpoint.Post{Title: "bob", URL: "https://bob.examplehttps://bob.example/q", Date: at.Add(-time.Hour)})
+	writeCache(t, cache, map[string]postcache.Feed{"https://alice.example/feed": {FetchedAt: time.Now(), Posts: []checkpoint.Post{
+		{Title: "alice", URL: "https://alice.examplehttps://alice.example/p", Date: at},
+		{Title: "alice", URL: "https://alice.example/p", Date: at},
+	}}})
+	args := []string{"--cached", "--checkpoint", a, "--checkpoint", b, "--cache-file", cache, "--per-site", "0"}
+
+	rows, _ := listed(t, with(args, "--hn-submit")...)
+	if len(rows) != 2 || rows[0].URL != "https://alice.example/p" || rows[1].URL != "https://bob.example/q" {
+		t.Fatalf("want alice once and bob, both repaired, got %+v", rows)
+	}
+	if want := "https://news.ycombinator.com/submitlink?u=https%3A%2F%2Falice.example%2Fp&t=alice"; rows[0].HNSubmit != want {
+		t.Errorf("submit link = %q, want %q", rows[0].HNSubmit, want)
+	}
+	// The host filter sees the repaired link.
+	if rows, _ := listed(t, with(args, "--exclude", "alice.example")...); len(rows) != 1 || rows[0].URL != "https://bob.example/q" {
+		t.Errorf("--exclude alice.example: got %+v", rows)
+	}
+}
+
+// The case a fix on the way in cannot reach: the feed answers "not modified",
+// so the listing keeps the posts it stored before.
+func TestUnchangedFeedGetsItsStoredLinksRepaired(t *testing.T) {
+	var conditional atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			conditional.Add(1)
+		}
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	t.Cleanup(srv.Close)
+	trustTestServers(t, srv)
+	dir := t.TempDir()
+	cp, cache := filepath.Join(dir, "x.checkpoint.json"), filepath.Join(dir, "posts.json")
+	writeSite(t, cp, "https://carol.example", srv.URL+"/feed")
+	writeCache(t, cache, map[string]postcache.Feed{srv.URL + "/feed": {
+		FetchedAt: time.Now().Add(-48 * time.Hour), ETag: `"v1"`,
+		Posts: []checkpoint.Post{{Title: "carol", URL: "https://carol.examplehttps://carol.example/r", Date: time.Now().Add(-time.Hour)}},
+	}})
+
+	rows, stderr := listed(t, "--checkpoint", cp, "--cache-file", cache, "--per-site", "0")
+	// A failed fetch keeps the stored posts too: make sure this was a 304.
+	if conditional.Load() != 1 || strings.Contains(stderr, "failed") {
+		t.Fatalf("want one conditional request answered 304, got %d, stderr %q", conditional.Load(), stderr)
+	}
+	if len(rows) != 1 || rows[0].URL != "https://carol.example/r" {
+		t.Errorf("want the stored post under its repaired link, got %+v", rows)
+	}
+}
+
+// The listing repairs what it shows, not what a fetch stored: saving the
+// Hacker News answers must not rewrite the feed's posts in the cache file.
+func TestListingDoesNotRewriteStoredPosts(t *testing.T) {
+	newFakeHN(t) // every lookup answers: never submitted
+	dir := t.TempDir()
+	cp, cache := filepath.Join(dir, "a.checkpoint.json"), filepath.Join(dir, "posts.json")
+	const stored = "https://alice.examplehttps://alice.example/p"
+	at := time.Now().Add(-time.Hour)
+	writeCheckpoint(t, cp, "https://alice.example", checkpoint.Post{Title: "scan copy", URL: "https://alice.example/old", Date: at})
+	writeCache(t, cache, map[string]postcache.Feed{"https://alice.example/feed": {
+		FetchedAt: time.Now(), Posts: []checkpoint.Post{{Title: "alice", URL: stored, Date: at}},
+	}})
+
+	rows, _ := listed(t, "--checkpoint", cp, "--cache-file", cache, "--hn")
+	if len(rows) != 1 || rows[0].URL != "https://alice.example/p" || rows[0].HN == nil {
+		t.Fatalf("want the repaired post with its Hacker News answer, got %+v", rows)
+	}
+	saved, warn := postcache.Load(cache)
+	if warn != "" || len(saved.HN) != 1 {
+		t.Fatalf("the answer was not saved: warn %q, answers %+v", warn, saved.HN)
+	}
+	if got := saved.Feeds["https://alice.example/feed"].Posts; len(got) != 1 || got[0].URL != stored {
+		t.Errorf("the listing rewrote the stored posts: %+v", got)
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -299,12 +300,17 @@ func Command() *cli.Command {
 			)
 			for _, u := range feedURLs {
 				f, known := cache.Feeds[u]
-				posts := f.Posts
+				posts := slices.Clone(f.Posts) // repaired below; the cache keeps what was fetched
 				if cached && len(posts) == 0 {
 					posts = scanned[u] // never fetched with success: what the scan saw is all there is
 				}
 				if known && (oldest.IsZero() || f.FetchedAt.Before(oldest)) {
 					oldest = f.FetchedAt
+				}
+				// Posts stored before links were repaired on the way in: an
+				// unchanged feed (304) keeps them, and so does a checkpoint.
+				for i := range posts {
+					posts[i].URL = scanner.RepairLink(posts[i].URL)
 				}
 				have += len(posts)
 				// The per-site cap applies to what would be listed, hence after the filters.

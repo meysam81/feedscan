@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -249,10 +250,33 @@ func itemTime(item *gofeed.Item) time.Time {
 	return time.Time{}
 }
 
+// gluedLink matches a link whose host runs straight into a second URL, as in
+// "https://a.examplehttps://a.example/post": what a feed template makes of an
+// absolute permalink it prefixes with the site's address once more. The colon
+// of a later copy is optional: a URL library that read the glued link writes
+// it back as "https://a.examplehttps//a.example/post". No public host ends in
+// "http" or "https" with "//" after it; only a single-label one could
+// ("http://nghttp//x"), and that is no site a feed links to. One match finds
+// the last copy, however many there are: feed content must not decide how
+// long this takes. The scheme is spelled out letter by letter because (?i)
+// would also take the long s for "s".
+var gluedLink = regexp.MustCompile(`^[Hh][Tt][Tt][Pp][Ss]?:(?://[^/?#]*?([Hh][Tt][Tt][Pp][Ss]?):?)+(//.*)$`)
+
+// RepairLink returns the URL a feed meant by the absolute URL link: the last
+// of the URLs glued together, or link itself when it is not glued. A URL
+// nested after a slash or in a query is part of the link and stays.
+func RepairLink(link string) string {
+	if m := gluedLink.FindStringSubmatch(link); m != nil {
+		return m[1] + ":" + m[2]
+	}
+	return link
+}
+
 // postsFrom returns the feed's newest limit items as posts, newest first.
 // Feed content is untrusted: items without a date (can't be ordered) or
 // without an http(s) link are dropped, relative links are resolved against
-// the feed URL, and titles are flattened to one printable line.
+// the feed URL, a site address written twice is cut to one, and titles are
+// flattened to one printable line.
 func postsFrom(feed *gofeed.Feed, feedURL string, limit int) []checkpoint.Post {
 	base, err := url.Parse(feedURL)
 	if err != nil || limit <= 0 {
@@ -269,7 +293,12 @@ func postsFrom(feed *gofeed.Feed, feedURL string, limit int) []checkpoint.Post {
 			continue
 		}
 		link, err := base.Parse(raw)
-		if err != nil || (link.Scheme != "https" && link.Scheme != "http") {
+		if err != nil {
+			continue
+		}
+		// Repaired once absolute: a glued link may itself start as "//host".
+		link, err = url.Parse(RepairLink(link.String()))
+		if err != nil || link.Host == "" || (link.Scheme != "https" && link.Scheme != "http") {
 			continue
 		}
 		out = append(out, checkpoint.Post{Title: cleanTitle(item.Title), URL: link.String(), Date: date})

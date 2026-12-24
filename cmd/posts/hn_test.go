@@ -724,3 +724,20 @@ func TestHNWithAnEmptyList(t *testing.T) {
 		t.Errorf("err %v out %q stderr %q", err, out, stderr)
 	}
 }
+
+// The decoded link was always right; this is about the bytes on the screen.
+func TestHNSubmitLinkIsWholeInJSON(t *testing.T) {
+	args, _ := blog(t, "https://a.example/one?x=1&amp;y=2")
+	out, _, err := runArgs(t, with(args, "--hn-submit", "--format", "json")...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"url": "https://a.example/one?x=1&y=2"`,
+		`"hn_submit_url": "https://news.ycombinator.com/submitlink?u=https%3A%2F%2Fa.example%2Fone%3Fx%3D1%26y%3D2&t=post0"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("want %s in:\n%s", want, out)
+		}
+	}
+}
