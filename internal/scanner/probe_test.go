@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -197,6 +198,8 @@ func TestPostsFrom(t *testing.T) {
 		{Title: "glued", Link: "https://a.examplehttps://a.example/glued", PublishedParsed: day(7)},
 		{Title: "glued to nothing", Link: "https://a.examplehttps://", PublishedParsed: day(8)},
 		{Title: "glued, no scheme", Link: "//a.examplehttps://a.example/rel", PublishedParsed: day(9)},
+		// One link to the author's own machine among real ones is left out.
+		{Title: "stray dev link", Link: "http://localhost:4000/stray", PublishedParsed: day(10)},
 	}}
 
 	got := postsFrom(feed, "https://a.example/feed.xml", 50)
@@ -266,5 +269,108 @@ func TestRepairLink(t *testing.T) {
 	// Well under a second when linear, even with the race detector on.
 	if took := time.Since(start); took > 5*time.Second {
 		t.Errorf("256 KiB of schemes took %v; the repair must stay linear", took)
+	}
+}
+
+func TestPublicPosts(t *testing.T) {
+	t.Parallel()
+	const blog = "https://blog.example///feed.xml"
+	type postsCase struct {
+		name, feed string
+		in, want   []string
+	}
+	for _, tt := range []postsCase{
+		{
+			"built on a dev server: every link moves onto the feed's host", blog,
+			[]string{"http://localhost:4000/a/?q=1#f", "http://127.0.0.1:4000/b", "http://0.0.0.0:4000/c", "http://[::1]:4000/d", "http://app.localhost/e", "http://192.168.1.5:4000/f", "http://127.0.0.1.:4000/g", "http://LOCALHOST/h"},
+			[]string{"https://blog.example/a/?q=1#f", "https://blog.example/b", "https://blog.example/c", "https://blog.example/d", "https://blog.example/e", "https://blog.example/f", "https://blog.example/g", "https://blog.example/h"},
+		},
+		{
+			"the feed's port is kept", "https://blog.example:8443/feed",
+			[]string{"http://localhost:4000/a"},
+			[]string{"https://blog.example:8443/a"},
+		},
+		{
+			"mostly dev links and one link out: moved, and the link out stays", blog,
+			[]string{"http://localhost:4000/a", "https://other.example/x", "http://localhost:4000/b"},
+			[]string{"https://blog.example/a", "https://other.example/x", "https://blog.example/b"},
+		},
+		{
+			"a stray dev link among real ones is left out", blog,
+			[]string{"https://blog.example/a", "http://localhost:4321/", "https://other.example/b", "http://10.0.0.1/z", "https://blog.example/c"},
+			[]string{"https://blog.example/a", "https://other.example/b", "https://blog.example/c"},
+		},
+		{
+			"half is not most", blog,
+			[]string{"http://localhost/a", "https://blog.example/b"},
+			[]string{"https://blog.example/b"},
+		},
+		{
+			"a link with no site is left out, never moved, however many there are", blog,
+			[]string{"http://sveltekit-prerender/a", "https://posts/hello/", "https://https/c.example/x", "https:opaque", "https://blog.example/real"},
+			[]string{"https://blog.example/real"},
+		},
+		{
+			"and does not count toward a dev build", blog,
+			[]string{"http://sveltekit-prerender/a", "http://localhost:4000/b", "https://blog.example/c"},
+			[]string{"https://blog.example/c"},
+		},
+		{
+			"public addresses and look-alike names stay", blog,
+			[]string{"https://192.0.2.7/x", "https://[2606:4700::1111]/y", "https://localhost.example/z", "https://blog.example./t", "https://例え。jp/u"},
+			[]string{"https://192.0.2.7/x", "https://[2606:4700::1111]/y", "https://localhost.example/z", "https://blog.example./t", "https://例え。jp/u"},
+		},
+		{
+			"a feed on the reader's own machine is not judged", "https://127.0.0.1:8443/feed",
+			[]string{"https://127.0.0.1:8443/a", "http://localhost:4000/b", "https://wiki/c"},
+			[]string{"https://127.0.0.1:8443/a", "http://localhost:4000/b", "https://wiki/c"},
+		},
+		{
+			"nor is a feed on an intranet name", "https://wiki/feed",
+			[]string{"https://wiki/a", "http://localhost:4000/b"},
+			[]string{"https://wiki/a", "http://localhost:4000/b"},
+		},
+		{"no posts", blog, nil, nil},
+	} {
+		in := make([]checkpoint.Post, len(tt.in))
+		for i, u := range tt.in {
+			in[i] = checkpoint.Post{Title: u, URL: u}
+		}
+		urls := func(posts []checkpoint.Post) []string {
+			out := make([]string, len(posts))
+			for i, p := range posts {
+				out[i] = p.URL
+			}
+			return out
+		}
+		got := PublicPosts(tt.feed, in)
+		if !slices.Equal(urls(got), tt.want) {
+			t.Errorf("%s:\n got %q\nwant %q", tt.name, urls(got), tt.want)
+		}
+		// On the way in and again when listed: the second time changes nothing.
+		if again := PublicPosts(tt.feed, got); !slices.Equal(urls(again), urls(got)) {
+			t.Errorf("%s: applied twice: %q, once: %q", tt.name, urls(again), urls(got))
+		}
+		// The caller's slice may be the posts cache: it is never written to.
+		if !slices.Equal(urls(in), tt.in) {
+			t.Errorf("%s: input changed to %q", tt.name, urls(in))
+		}
+	}
+}
+
+// A dev-built feed through the whole of postsFrom: moved, then ordered and capped.
+func TestPostsFromDevBuiltFeed(t *testing.T) {
+	t.Parallel()
+	day := func(d int) *time.Time {
+		tm := time.Date(2026, 5, d, 0, 0, 0, 0, time.UTC)
+		return &tm
+	}
+	feed := &gofeed.Feed{Items: []*gofeed.Item{
+		{Title: "one", Link: "http://localhost:4000/one/", PublishedParsed: day(1)},
+		{Title: "two", Link: "http://localhost:4000/two/", PublishedParsed: day(2)},
+	}}
+	got := postsFrom(feed, "https://blog.example/feed.xml", 1)
+	if len(got) != 1 || got[0].URL != "https://blog.example/two/" {
+		t.Errorf("got %+v, want the newest post on blog.example", got)
 	}
 }
