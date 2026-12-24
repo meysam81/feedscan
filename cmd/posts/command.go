@@ -312,8 +312,8 @@ func Command() *cli.Command {
 				for i := range posts {
 					posts[i].URL = scanner.RepairLink(posts[i].URL)
 				}
-				posts = scanner.PublicPosts(u, posts)
 				have += len(posts)
+				posts = scanner.PublicPosts(u, posts)
 				// The per-site cap applies to what would be listed, hence after the filters.
 				all = append(all, report.SelectPosts(report.ExcludeHosts(posts, exclude), now, days, perSite)...)
 			}

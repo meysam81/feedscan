@@ -274,12 +274,11 @@ func RepairLink(link string) string {
 }
 
 // ownMachine reports whether host is the feed author's own machine or network:
-// "localhost", a name under ".localhost", or an address that is loopback,
-// unspecified, private or link-local.
+// "localhost", a name under ".localhost", or an address that is not a public
+// one (loopback, unspecified, private, link-local, multicast, broadcast).
 func ownMachine(host string) bool {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	if addr, err := netip.ParseAddr(host); err == nil {
-		addr = addr.Unmap()
 		return !addr.IsGlobalUnicast() || addr.IsPrivate()
 	}
 	return host == "localhost" || strings.HasSuffix(host, ".localhost")
@@ -298,12 +297,12 @@ func noSite(host string) bool {
 
 // PublicPosts returns the posts of the feed at feedURL that a reader can open.
 //
-// A link to the author's own machine ("http://localhost:4000/post") is what a
-// site built on a dev server writes everywhere, so when most of the feed's
-// links are such, they are moved onto the feed's own host, keeping their path
-// and query. Otherwise such a link is a stray, and its post is left out. A
-// link whose host is no site at all is always left out: there is no telling
-// where it was meant to point.
+// A link to the author's own machine or private network
+// ("http://localhost:4000/post") is what a site built on a dev server writes
+// everywhere, so when most of the feed's links are such, they are moved onto
+// the feed's own host, keeping their path and query. Otherwise such a link is
+// a stray, and its post is left out. A link whose host is no site at all is
+// always left out: there is no telling where it was meant to point.
 //
 // A feed that itself lives on such a host is returned as it is: whoever
 // reached it is inside its network. posts is never written to, and the result
@@ -318,7 +317,7 @@ func PublicPosts(feedURL string, posts []checkpoint.Post) []checkpoint.Post {
 	for i, p := range posts {
 		link, err := url.Parse(p.URL)
 		switch {
-		case err != nil || link.Opaque != "":
+		case err != nil:
 			dead[i] = true
 		case ownMachine(link.Hostname()):
 			dev[i] = link

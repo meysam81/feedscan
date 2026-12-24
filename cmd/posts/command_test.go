@@ -982,3 +982,53 @@ func TestListingDoesNotRewriteStoredPosts(t *testing.T) {
 		t.Errorf("the listing rewrote the stored posts: %+v", got)
 	}
 }
+
+// Stored before links were checked on the way in, and kept by an unchanged
+// feed: a dev-built feed lists under its own host, a stray dev link is left out.
+func TestStoredDevLinksAreMovedOrLeftOutWhenListed(t *testing.T) {
+	dir := t.TempDir()
+	a, b, cache := filepath.Join(dir, "a.checkpoint.json"), filepath.Join(dir, "b.checkpoint.json"), filepath.Join(dir, "posts.json")
+	at := time.Now().Add(-time.Hour)
+	post := func(title, u string, ago time.Duration) checkpoint.Post {
+		return checkpoint.Post{Title: title, URL: u, Date: at.Add(-ago)}
+	}
+	// dev is known to the scan only; links is cached.
+	writeCheckpoint(t, a, "https://dev.example", post("dev one", "http://localhost:4000/one/", 0), post("dev two", "http://localhost:4000/two/", time.Hour))
+	writeCheckpoint(t, b, "https://links.example", post("scan copy", "https://links.example/old", 9*time.Hour))
+	writeCache(t, cache, map[string]postcache.Feed{"https://links.example/feed": {FetchedAt: time.Now(), Posts: []checkpoint.Post{
+		post("real", "https://other.example/real", 2*time.Hour),
+		post("stray", "http://localhost:4321/", 3*time.Hour),
+		post("also real", "https://links.example/also", 4*time.Hour),
+	}}})
+	args := []string{"--cached", "--checkpoint", a, "--checkpoint", b, "--cache-file", cache, "--per-site", "0"}
+
+	rows, _ := listed(t, args...)
+	got := make([]string, len(rows))
+	for i, r := range rows {
+		got[i] = r.URL
+	}
+	want := []string{"https://dev.example/one/", "https://dev.example/two/", "https://other.example/real", "https://links.example/also"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+// Posts that are all left out were still fetched: "nothing cached yet, fetch
+// them" would send the reader after posts a fetch cannot bring.
+func TestLeftOutPostsAreNotReportedAsAnEmptyCache(t *testing.T) {
+	dir := t.TempDir()
+	cp, cache := filepath.Join(dir, "a.checkpoint.json"), filepath.Join(dir, "posts.json")
+	at := time.Now().Add(-time.Hour)
+	writeCheckpoint(t, cp, "https://links.example", checkpoint.Post{Title: "scan copy", URL: "https://links.example/old", Date: at})
+	writeCache(t, cache, map[string]postcache.Feed{"https://links.example/feed": {
+		FetchedAt: time.Now(), Posts: []checkpoint.Post{{Title: "stray", URL: "http://sveltekit-prerender/x", Date: at}},
+	}})
+
+	out, stderr, err := runArgs(t, "--cached", "--checkpoint", cp, "--cache-file", cache, "--format", "json")
+	if err != nil || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("want an empty list, got err=%v out=%q", err, out)
+	}
+	if strings.Contains(stderr, "no posts cached yet") {
+		t.Errorf("the feed was fetched, its post was left out: got %q", stderr)
+	}
+}

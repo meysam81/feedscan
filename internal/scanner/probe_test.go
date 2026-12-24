@@ -282,8 +282,8 @@ func TestPublicPosts(t *testing.T) {
 	for _, tt := range []postsCase{
 		{
 			"built on a dev server: every link moves onto the feed's host", blog,
-			[]string{"http://localhost:4000/a/?q=1#f", "http://127.0.0.1:4000/b", "http://0.0.0.0:4000/c", "http://[::1]:4000/d", "http://app.localhost/e", "http://192.168.1.5:4000/f", "http://127.0.0.1.:4000/g", "http://LOCALHOST/h"},
-			[]string{"https://blog.example/a/?q=1#f", "https://blog.example/b", "https://blog.example/c", "https://blog.example/d", "https://blog.example/e", "https://blog.example/f", "https://blog.example/g", "https://blog.example/h"},
+			[]string{"http://localhost:4000/a/?q=1#f", "http://127.0.0.1:4000/b", "http://0.0.0.0:4000/c", "http://[::1]:4000/d", "http://app.localhost/e", "http://192.168.1.5:4000/f", "http://127.0.0.1.:4000/g", "http://LOCALHOST/h", "http://me:pw@localhost:4000/i", "http://[::ffff:127.0.0.1]:4000/j"},
+			[]string{"https://blog.example/a/?q=1#f", "https://blog.example/b", "https://blog.example/c", "https://blog.example/d", "https://blog.example/e", "https://blog.example/f", "https://blog.example/g", "https://blog.example/h", "https://blog.example/i", "https://blog.example/j"},
 		},
 		{
 			"the feed's port is kept", "https://blog.example:8443/feed",
@@ -307,7 +307,7 @@ func TestPublicPosts(t *testing.T) {
 		},
 		{
 			"a link with no site is left out, never moved, however many there are", blog,
-			[]string{"http://sveltekit-prerender/a", "https://posts/hello/", "https://https/c.example/x", "https:opaque", "https://blog.example/real"},
+			[]string{"http://sveltekit-prerender/a", "https://posts/hello/", "https://https/c.example/x", "https:opaque", "http://wiki./d", "http://not a host/e", "https://blog.example/real"},
 			[]string{"https://blog.example/real"},
 		},
 		{
@@ -332,29 +332,32 @@ func TestPublicPosts(t *testing.T) {
 		},
 		{"no posts", blog, nil, nil},
 	} {
-		in := make([]checkpoint.Post, len(tt.in))
-		for i, u := range tt.in {
-			in[i] = checkpoint.Post{Title: u, URL: u}
-		}
-		urls := func(posts []checkpoint.Post) []string {
-			out := make([]string, len(posts))
-			for i, p := range posts {
-				out[i] = p.URL
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			in := make([]checkpoint.Post, len(tt.in))
+			for i, u := range tt.in {
+				in[i] = checkpoint.Post{Title: u, URL: u}
 			}
-			return out
-		}
-		got := PublicPosts(tt.feed, in)
-		if !slices.Equal(urls(got), tt.want) {
-			t.Errorf("%s:\n got %q\nwant %q", tt.name, urls(got), tt.want)
-		}
-		// On the way in and again when listed: the second time changes nothing.
-		if again := PublicPosts(tt.feed, got); !slices.Equal(urls(again), urls(got)) {
-			t.Errorf("%s: applied twice: %q, once: %q", tt.name, urls(again), urls(got))
-		}
-		// The caller's slice may be the posts cache: it is never written to.
-		if !slices.Equal(urls(in), tt.in) {
-			t.Errorf("%s: input changed to %q", tt.name, urls(in))
-		}
+			urls := func(posts []checkpoint.Post) []string {
+				out := make([]string, len(posts))
+				for i, p := range posts {
+					out[i] = p.URL
+				}
+				return out
+			}
+			got := PublicPosts(tt.feed, in)
+			if !slices.Equal(urls(got), tt.want) {
+				t.Errorf("got %q\nwant %q", urls(got), tt.want)
+			}
+			// On the way in and again when listed: the second time changes nothing.
+			if again := PublicPosts(tt.feed, got); !slices.Equal(urls(again), urls(got)) {
+				t.Errorf("applied twice: %q, once: %q", urls(again), urls(got))
+			}
+			// The caller's slice may be the posts cache: it is never written to.
+			if !slices.Equal(urls(in), tt.in) {
+				t.Errorf("input changed to %q", urls(in))
+			}
+		})
 	}
 }
 
