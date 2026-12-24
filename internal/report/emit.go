@@ -40,10 +40,13 @@ func FormatTimePtr(t *time.Time) string {
 	return t.Format(time.RFC3339)
 }
 
-// WriteJSON emits v as pretty-printed JSON.
+// WriteJSON emits v as pretty-printed JSON. It is read in a terminal, so "&",
+// "<" and ">" are written as they are: a URL printed with "\u0026" is the same
+// JSON, but not a link anyone can open.
 func WriteJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
 	return enc.Encode(v)
 }
 
