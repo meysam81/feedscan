@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -191,10 +192,17 @@ func TestPostsFrom(t *testing.T) {
 		{Title: "undated", Link: "https://a.example/undated"},
 		{Title: "no link", Link: "  ", PublishedParsed: day(5)},
 		{Title: "bad scheme", Link: "javascript:alert(1)", PublishedParsed: day(6)},
+		// The site address written twice is cut to one, also when the first
+		// copy has no scheme; with nothing after the second, there is no post.
+		{Title: "glued", Link: "https://a.examplehttps://a.example/glued", PublishedParsed: day(7)},
+		{Title: "glued to nothing", Link: "https://a.examplehttps://", PublishedParsed: day(8)},
+		{Title: "glued, no scheme", Link: "//a.examplehttps://a.example/rel", PublishedParsed: day(9)},
 	}}
 
 	got := postsFrom(feed, "https://a.example/feed.xml", 50)
 	want := []checkpoint.Post{
+		{Title: "glued, no scheme", URL: "https://a.example/rel", Date: *day(9)},
+		{Title: "glued", URL: "https://a.example/glued", Date: *day(7)},
 		{Title: "multi line title[31m", URL: "https://a.example/messy", Date: *day(4)},
 		{Title: "updated only", URL: "https://a.example/relative", Date: *day(3)},
 		{Title: "edited", URL: "https://a.example/edited", Date: *day(2)},
@@ -214,5 +222,45 @@ func TestPostsFrom(t *testing.T) {
 	}
 	if none := postsFrom(feed, "https://a.example/feed.xml", 0); none != nil {
 		t.Errorf("limit 0 must keep nothing, got %+v", none)
+	}
+}
+
+func TestRepairLink(t *testing.T) {
+	t.Parallel()
+	type linkCase struct{ link, want string }
+	for _, tt := range []linkCase{
+		// The site address written twice: the last copy is the link.
+		{"https://a.examplehttps://a.example/post/", "https://a.example/post/"},
+		{"http://a.examplehttp://a.example/post", "http://a.example/post"},
+		{"HTTPS://A.EXAMPLEHTTPS://A.EXAMPLE/Post", "HTTPS://A.EXAMPLE/Post"},
+		{"https://a.examplehttp://b.example/post?x=1#y", "http://b.example/post?x=1#y"},
+		{"https://https://a.example/post", "https://a.example/post"},
+		{"https://a.examplehttps://a.examplehttps://a.example/x", "https://a.example/x"},
+		// The same after a URL library dropped the empty port's colon.
+		{"https://a.examplehttps//a.example/post", "https://a.example/post"},
+		{"https://https//a.example/post", "https://a.example/post"},
+		{"https://a.examplehttp//b.example/post", "http://b.example/post"},
+		// A URL nested where a URL may be, and other look-alikes: untouched.
+		{"https://web.archive.org/web/2024/https://b.example/x", "https://web.archive.org/web/2024/https://b.example/x"},
+		{"https://a.example/?u=https://b.example/", "https://a.example/?u=https://b.example/"},
+		{"https://a.example#https://b.example/", "https://a.example#https://b.example/"},
+		{"https://a.example//double/slash", "https://a.example//double/slash"},
+		{"https://shttp.example//x", "https://shttp.example//x"},
+		{"https://a.example/post", "https://a.example/post"},
+		{"/relative", "/relative"},
+		{"", ""},
+	} {
+		if got := RepairLink(tt.link); got != tt.want {
+			t.Errorf("RepairLink(%q) = %q, want %q", tt.link, got, tt.want)
+		}
+	}
+
+	// Feed content is untrusted: one pass, however often the scheme repeats.
+	start := time.Now()
+	if got := RepairLink(strings.Repeat("https://", 1<<17)); got != "https://" {
+		t.Errorf("a megabyte of schemes: got %d bytes, want the last scheme", len(got))
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("a megabyte of schemes took %v; the repair must stay linear", took)
 	}
 }
