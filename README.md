@@ -78,6 +78,10 @@ feedscan
 several scans found once. Posts are dated by when they were published, so editing an old post does
 not move it up. Posts without a date, and posts dated more than a day ahead, are left out.
 
+A link to the author's own machine or private network, such as `http://localhost:4000/post` from a
+site built on a dev server, is listed under the feed's own host when most of the feed is like that,
+and left out otherwise. A link with no real host is left out.
+
 Fetching takes a moment (under a minute for a thousand sites), so each feed's posts are remembered
 for a day:
 

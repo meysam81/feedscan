@@ -307,12 +307,13 @@ func Command() *cli.Command {
 				if known && (oldest.IsZero() || f.FetchedAt.Before(oldest)) {
 					oldest = f.FetchedAt
 				}
-				// Posts stored before links were repaired on the way in: an
-				// unchanged feed (304) keeps them, and so does a checkpoint.
+				// Posts stored before links were repaired and checked on the way
+				// in: an unchanged feed (304) keeps them, and so does a checkpoint.
 				for i := range posts {
 					posts[i].URL = scanner.RepairLink(posts[i].URL)
 				}
 				have += len(posts)
+				posts = scanner.PublicPosts(u, posts)
 				// The per-site cap applies to what would be listed, hence after the filters.
 				all = append(all, report.SelectPosts(report.ExcludeHosts(posts, exclude), now, days, perSite)...)
 			}

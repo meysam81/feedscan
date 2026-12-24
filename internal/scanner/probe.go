@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -272,10 +273,82 @@ func RepairLink(link string) string {
 	return link
 }
 
+// ownMachine reports whether host is the feed author's own machine or network:
+// "localhost", a name under ".localhost", or an address that is not a public
+// one (loopback, unspecified, private, link-local, multicast, broadcast).
+func ownMachine(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return !addr.IsGlobalUnicast() || addr.IsPrivate()
+	}
+	return host == "localhost" || strings.HasSuffix(host, ".localhost")
+}
+
+// noSite reports whether host names no site at all: it is empty, or a name
+// without a dot ("sveltekit-prerender", or "https" left over from a mangled
+// link). The dots a browser accepts in an internationalised name count.
+func noSite(host string) bool {
+	host = strings.TrimSuffix(host, ".")
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	return !strings.ContainsAny(host, ".。．｡")
+}
+
+// PublicPosts returns the posts of the feed at feedURL that a reader can open.
+//
+// A link to the author's own machine or private network
+// ("http://localhost:4000/post") is what a site built on a dev server writes
+// everywhere, so when most of the feed's links are such, they are moved onto
+// the feed's own host, keeping their path and query. Otherwise such a link is
+// a stray, and its post is left out. A link whose host is no site at all is
+// always left out: there is no telling where it was meant to point.
+//
+// A feed that itself lives on such a host is returned as it is: whoever
+// reached it is inside its network. posts is never written to, and the result
+// of a second call on the result is the same list.
+func PublicPosts(feedURL string, posts []checkpoint.Post) []checkpoint.Post {
+	feed, err := url.Parse(feedURL)
+	if err != nil || ownMachine(feed.Hostname()) || noSite(feed.Hostname()) {
+		return posts
+	}
+	dev := make(map[int]*url.URL) // by index: links to the author's own machine
+	dead := make(map[int]bool)    // by index: links that lead nowhere
+	for i, p := range posts {
+		link, err := url.Parse(p.URL)
+		switch {
+		case err != nil:
+			dead[i] = true
+		case ownMachine(link.Hostname()):
+			dev[i] = link
+		case noSite(link.Hostname()):
+			dead[i] = true
+		}
+	}
+	if len(dev) == 0 && len(dead) == 0 {
+		return posts
+	}
+	move := 2*len(dev) > len(posts)
+	out := make([]checkpoint.Post, 0, len(posts))
+	for i, p := range posts {
+		link, isDev := dev[i]
+		switch {
+		case dead[i], isDev && !move:
+			continue
+		case isDev:
+			link.Scheme, link.Host, link.User = feed.Scheme, feed.Host, nil
+			p.URL = link.String()
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 // postsFrom returns the feed's newest limit items as posts, newest first.
 // Feed content is untrusted: items without a date (can't be ordered) or
 // without an http(s) link are dropped, relative links are resolved against
-// the feed URL, a site address written twice is cut to one, and titles are
+// the feed URL, a site address written twice is cut to one, links nobody but
+// the author can open are moved or dropped (see PublicPosts), and titles are
 // flattened to one printable line.
 func postsFrom(feed *gofeed.Feed, feedURL string, limit int) []checkpoint.Post {
 	base, err := url.Parse(feedURL)
@@ -303,6 +376,7 @@ func postsFrom(feed *gofeed.Feed, feedURL string, limit int) []checkpoint.Post {
 		}
 		out = append(out, checkpoint.Post{Title: cleanTitle(item.Title), URL: link.String(), Date: date})
 	}
+	out = PublicPosts(feedURL, out)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Date.After(out[j].Date) })
 	if len(out) > limit {
 		out = out[:limit]
