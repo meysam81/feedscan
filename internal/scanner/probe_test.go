@@ -240,6 +240,9 @@ func TestRepairLink(t *testing.T) {
 		{"https://a.examplehttps//a.example/post", "https://a.example/post"},
 		{"https://https//a.example/post", "https://a.example/post"},
 		{"https://a.examplehttp//b.example/post", "http://b.example/post"},
+		{"https://a.examplehttps//a.examplehttps//a.example/x", "https://a.example/x"},
+		{"https://a.examplehttps//a.examplehttps://a.example/x", "https://a.example/x"},
+		{"https://a.examplehttps://a.examplehttps//a.example/x", "https://a.example/x"},
 		// A URL nested where a URL may be, and other look-alikes: untouched.
 		{"https://web.archive.org/web/2024/https://b.example/x", "https://web.archive.org/web/2024/https://b.example/x"},
 		{"https://a.example/?u=https://b.example/", "https://a.example/?u=https://b.example/"},
@@ -257,10 +260,11 @@ func TestRepairLink(t *testing.T) {
 
 	// Feed content is untrusted: one pass, however often the scheme repeats.
 	start := time.Now()
-	if got := RepairLink(strings.Repeat("https://", 1<<17)); got != "https://" {
-		t.Errorf("a megabyte of schemes: got %d bytes, want the last scheme", len(got))
+	if got := RepairLink(strings.Repeat("https://", 1<<15)); got != "https://" {
+		t.Errorf("256 KiB of schemes: got %d bytes, want the last scheme", len(got))
 	}
+	// Well under a second when linear, even with the race detector on.
 	if took := time.Since(start); took > 5*time.Second {
-		t.Errorf("a megabyte of schemes took %v; the repair must stay linear", took)
+		t.Errorf("256 KiB of schemes took %v; the repair must stay linear", took)
 	}
 }

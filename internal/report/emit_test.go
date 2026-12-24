@@ -223,8 +223,8 @@ func TestSummarizeDryRunWithStubResolver(t *testing.T) {
 }
 
 // A URL in the output must be the URL: "&" as "\u0026" is the same JSON, but
-// it is not a link a terminal or a person can open. Control characters stay
-// escaped, so a feed title still cannot reach the terminal raw.
+// it is not a link a terminal or a person can open. The escape character stays
+// escaped, so a terminal sequence in a value still cannot reach the terminal.
 func TestWriteJSONPrintsURLsAsTheyAre(t *testing.T) {
 	t.Parallel()
 	type row struct {

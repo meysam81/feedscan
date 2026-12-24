@@ -252,12 +252,15 @@ func itemTime(item *gofeed.Item) time.Time {
 
 // gluedLink matches a link whose host runs straight into a second URL, as in
 // "https://a.examplehttps://a.example/post": what a feed template makes of an
-// absolute permalink it prefixes with the site's address once more. The second
-// colon is optional: a URL library that read the glued link writes it back as
-// "https://a.examplehttps//a.example/post". No real host ends in "https" with
-// "//" after it, so nothing valid matches. One match finds the last copy,
-// however many there are: feed content must not decide how long this takes.
-var gluedLink = regexp.MustCompile(`(?i)^(?:https?://[^/?#]*?)+(https?):?(//.*)$`)
+// absolute permalink it prefixes with the site's address once more. The colon
+// of a later copy is optional: a URL library that read the glued link writes
+// it back as "https://a.examplehttps//a.example/post". No public host ends in
+// "http" or "https" with "//" after it; only a single-label one could
+// ("http://nghttp//x"), and that is no site a feed links to. One match finds
+// the last copy, however many there are: feed content must not decide how
+// long this takes. The scheme is spelled out letter by letter because (?i)
+// would also take the long s for "s".
+var gluedLink = regexp.MustCompile(`^[Hh][Tt][Tt][Pp][Ss]?:(?://[^/?#]*?([Hh][Tt][Tt][Pp][Ss]?):?)+(//.*)$`)
 
 // RepairLink returns the URL a feed meant by the absolute URL link: the last
 // of the URLs glued together, or link itself when it is not glued. A URL

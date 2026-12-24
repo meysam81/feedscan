@@ -21,6 +21,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -299,7 +300,7 @@ func Command() *cli.Command {
 			)
 			for _, u := range feedURLs {
 				f, known := cache.Feeds[u]
-				posts := f.Posts
+				posts := slices.Clone(f.Posts) // repaired below; the cache keeps what was fetched
 				if cached && len(posts) == 0 {
 					posts = scanned[u] // never fetched with success: what the scan saw is all there is
 				}
