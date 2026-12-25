@@ -419,6 +419,18 @@ func TestNetworkFlagsApply(t *testing.T) {
 		args = append(args, "--checkpoint", cp)
 	}
 
+	// One at a time is counted first and without the slow feed. A server goes
+	// on counting a request for a moment after the client gave up on it, and
+	// by then the next request is under way: that would read as two at once.
+	fast := args[:4] // the feeds at /a and /b
+	if _, _, err := runArgs(t, with(fast, "--concurrency", "1")...); err != nil {
+		t.Fatalf("--concurrency 1: %v", err)
+	}
+	if got := peak.Load(); got != 1 {
+		t.Errorf("--concurrency 1: peak = %d, want 1", got)
+	}
+
+	peak.Store(0)
 	_, stderr, err := runArgs(t, append(args, "--timeout", "500ms")...)
 	if err != nil || !strings.Contains(stderr, "1 of 3 feeds failed") {
 		t.Errorf("--timeout 500ms: want the slow feed skipped, got err=%v stderr=%q", err, stderr)
@@ -428,14 +440,6 @@ func TestNetworkFlagsApply(t *testing.T) {
 	}
 	if got := peak.Load(); got < 2 {
 		t.Errorf("default concurrency: peak = %d, want feeds fetched in parallel", got)
-	}
-
-	peak.Store(0)
-	if _, _, err := runArgs(t, append(args, "--timeout", "500ms", "--concurrency", "1")...); err != nil {
-		t.Fatalf("--concurrency 1: %v", err)
-	}
-	if got := peak.Load(); got != 1 {
-		t.Errorf("--concurrency 1: peak = %d, want 1", got)
 	}
 }
 
