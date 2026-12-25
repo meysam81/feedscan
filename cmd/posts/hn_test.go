@@ -668,20 +668,29 @@ func TestInterruptedHNCheckIsAnErrorButKeepsItsAnswers(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// One at a time: the first lookup is answered in full, Ctrl-C arrives
-	// during the second, the third never starts.
+	// during the second, the third never starts. The second gets no answer
+	// until the test is over: sent right after the interrupt, an answer can
+	// still reach the command before the interrupt does, and is then kept.
 	var asked atomic.Int32
+	over := make(chan struct{})
+	defer close(over)
 	fake.onAsk = func() {
 		if asked.Add(1) == 2 {
 			cancel()
+			<-over
 		}
 	}
 
 	var out, errOut bytes.Buffer
 	cmd := Command()
 	cmd.Writer, cmd.ErrWriter = &out, &errOut
+	start := time.Now()
 	err := cmd.Run(ctx, append([]string{"posts"}, with(args, "--hn", "--concurrency", "1")...))
 	if !errors.Is(err, context.Canceled) || out.Len() != 0 {
 		t.Errorf("want context.Canceled and no list, got err=%v out=%q", err, out.String())
+	}
+	if took := time.Since(start); took > 5*time.Second { // well under the 10s request timeout
+		t.Errorf("took %v: the lookup in flight was waited for, not given up", took)
 	}
 	if got, want := fake.queries(), []string{"a.example/p0", "a.example/p1"}; !slices.Equal(got, want) {
 		t.Errorf("searched %q, want %q and nothing after the interrupt", got, want)
