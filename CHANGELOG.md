@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.0.8](https://github.com/meysam81/feedscan/compare/v0.0.7...v0.0.8) (2026-12-25)
+
+
+### Bug Fixes
+
+* **posts:** list dev-server links under the feed's host, leave out links with no site ([#38](https://github.com/meysam81/feedscan/issues/38)) ([ddd2e33](https://github.com/meysam81/feedscan/commit/ddd2e337d3f1dfaf8c51f2c0afdf5fc40dd08a42))
+* **posts:** repair doubled feed links and print & as is in JSON ([#37](https://github.com/meysam81/feedscan/issues/37)) ([674d80c](https://github.com/meysam81/feedscan/commit/674d80c1c4d72cdf7a7746bd7ba12ae4472ddfa2))
+
+
+### Build & Dependencies
+
+* **deps:** update cachix/install-nix-action action to v32 ([#35](https://github.com/meysam81/feedscan/issues/35)) ([7e124d4](https://github.com/meysam81/feedscan/commit/7e124d4b5e38479e5f1ee9a5f8d1dc552e5248f5))
+* **deps:** update non-major dependencies ([#36](https://github.com/meysam81/feedscan/issues/36)) ([71cba6e](https://github.com/meysam81/feedscan/commit/71cba6ea106b4feca0accfc94ee657e1d423f73f))
+* **deps:** update pre-commit hooks ([#34](https://github.com/meysam81/feedscan/issues/34)) ([a6460d2](https://github.com/meysam81/feedscan/commit/a6460d2e71bb43fb865dcd4c66ffbbfc4f7777e9))
+
+
+### Tests
+
+* **posts:** stop two tests racing their own fake servers ([#40](https://github.com/meysam81/feedscan/issues/40)) ([3d48133](https://github.com/meysam81/feedscan/commit/3d48133b2b2a337761c197e2dbaa5bbf388f073e))
+
 ## [0.0.7](https://github.com/meysam81/feedscan/compare/v0.0.6...v0.0.7) (2026-12-12)
 
 
